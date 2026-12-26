@@ -1,0 +1,20 @@
+{
+  "alice": {
+    "companyId": "north",
+    "deptId": "studio",
+    "postIds": ["editor"],
+    "roleIds": ["writer"],
+    "permissions": ["publish"]
+  },
+  "bob": {
+    "companyId": "north",
+    "deptId": "studio",
+    "postIds": ["designer"],
+    "roleIds": ["reviewer"],
+    "permissions": ["preview"]
+  },
+  "chen": {
+    "companyId": "south",
+    "deptId": "ops"
+  }
+}

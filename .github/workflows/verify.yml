@@ -1,0 +1,43 @@
+name: Verify
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Verify single-node delivery
+        run: mvn -B -ntp clean verify
+      - name: Verify two-node delivery
+        env:
+          PUSHWEAVE_TEST_REDIS_PORT: '6379'
+        run: mvn -B -ntp verify
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run the WebSocket demo against the container
+        run: |
+          docker build --tag pushweave:test .
+          export PUSHWEAVE_ADMIN_KEY="$(openssl rand -hex 32)"
+          docker run --detach --rm --name pushweave-test -p 127.0.0.1:8080:8080 -e PUSHWEAVE_ADMIN_KEY pushweave:test
+          trap 'docker stop pushweave-test' EXIT
+          curl -sS --retry 15 --retry-delay 2 --retry-all-errors -o /dev/null http://127.0.0.1:8080/
+          node examples/demo.mjs

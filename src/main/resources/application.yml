@@ -1,0 +1,32 @@
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+spring:
+  application:
+    name: pushweave
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-null-for-primitives: true
+  data:
+    redis:
+      repositories:
+        enabled: false
+      timeout: 3s
+      connect-timeout: 3s
+pushweave:
+  admin-key: ${PUSHWEAVE_ADMIN_KEY:}
+  jwt-secret: ${PUSHWEAVE_JWT_SECRET:}
+  directory: ${PUSHWEAVE_DIRECTORY:classpath:users.json}
+  redis: ${PUSHWEAVE_REDIS:false}
+  namespace: ${PUSHWEAVE_NAMESPACE:pushweave}
+  inbox-size: 500
+  retention: 15d
+  offline:
+    include-types: []
+    exclude-types: []
+  unread:
+    include-types: []
+    exclude-types: []
