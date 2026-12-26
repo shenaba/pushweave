@@ -1,5 +1,7 @@
 # PushWeave API
 
+**简体中文** · [English](API.en.md) · [返回 README](README.md)
+
 本机默认 HTTP 地址为 `http://127.0.0.1:8080`。请求体和响应体均为 JSON，成功响应为 `{"code":0,"data":...}`。请按 HTTP 状态码处理错误，例如参数无效返回 400，身份验证失败返回 401。
 
 ## 认证和权限
