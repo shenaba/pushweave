@@ -11,6 +11,8 @@
 | 方法 | 路径 | 凭据 | 用途 |
 | --- | --- | --- | --- |
 | POST | `/message/token` | 管理密钥 | 用 `{"userId":"alice"}` 换取 `data.token` 和 `data.expiresIn`（秒） |
+| GET | `/message/send/options` | 管理密钥 | 获取用户、公司、单位、岗位、角色和权限的可选 ID |
+| POST | `/message/send/preview/{scope}` | 管理密钥 | 预览收件范围，仅查询，不推送或写入收件箱 |
 | POST | `/message/send/users` | 管理密钥 | 按用户发送，要求 `users` 非空 |
 | POST | `/message/send/matched` | 管理密钥 | 按条件筛选用户，至少提供一项用户或分组条件 |
 | POST | `/message/send/matched/allow-all` | 管理密钥 | 在指定的 `companyId` 范围内广播，可叠加筛选条件 |
@@ -18,6 +20,14 @@
 | GET | `/message/msg/getUnreadMessages` | 用户 JWT | 查询当前用户的未读消息 |
 | GET | `/message/msg/getAllMessages` | 用户 JWT | 查询历史，可用 `dateFrom` 和 `dateTo` 过滤时间 |
 | POST | `/message/msg/markAsRead` | 用户 JWT | 用 `{"msgIds":["消息ID"]}` 批量标记已读 |
+
+## 预览群发范围
+
+`GET /message/send/options` 返回按字段去重、排序的候选值。发送时 `companyId` 取单个字符串，其余字段 `users`、`deptIds`（单位 / 部门）、`postIds`（岗位）、`roleIds` 和 `permissions` 取数组。
+
+预览路径中的 `scope` 可选 `users`、`matched`、`company`，分别对应按用户发送、条件群发和公司广播。请求体只需传入筛选条件。预览与发送使用相同的匹配规则，发送时会重新计算收件人。
+
+例如向 `POST /message/send/preview/matched` 提交 `{"deptIds":["studio"],"postIds":["editor","designer"]}`，示例目录返回 `{"code":0,"data":{"recipients":2,"users":["alice","bob"]}}`。人数包含所有匹配用户，列表只展示按 ID 排序的前 20 人。
 
 ## 按条件推送
 

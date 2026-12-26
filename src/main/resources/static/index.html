@@ -77,12 +77,20 @@
           <button type="button" id="example" class="link"><svg><use href="#refresh"/></svg><span data-t="example"></span></button>
         </div>
         <form id="composer" novalidate>
+          <fieldset id="audience">
+            <legend data-t="scope"></legend>
+            <div id="scopes">
+              <button type="button" data-scope="users" data-t="usersMode"></button>
+              <button type="button" data-scope="matched" data-t="groupMode"></button>
+              <button type="button" data-scope="company" data-t="companyMode"></button>
+            </div>
+            <div id="criteria"></div>
+            <div id="preview" role="status" aria-live="polite"></div>
+          </fieldset>
           <div class="row">
-            <label><span data-t="to"></span><input id="to" value="alice" list="users" maxlength="128" required autocomplete="off"></label>
-            <datalist id="users"><option value="alice"></option><option value="bob"></option><option value="chen"></option></datalist>
             <label><span data-t="type"></span><select id="kind"><option>NOTICE</option><option>ALERT</option><option>REVIEW</option><option>INFO</option></select></label>
+            <label><span data-t="subject"></span><input id="subject" required maxlength="160" autocomplete="off"></label>
           </div>
-          <label><span data-t="subject"></span><input id="subject" required maxlength="160" autocomplete="off"></label>
           <label><span data-t="body"></span><span class="text-field"><textarea id="body" rows="3" maxlength="2000" required></textarea><span id="length"></span></span></label>
           <label class="toggle request"><span data-t="require"></span><input id="require" type="checkbox" role="switch" checked></label>
           <button class="primary" id="send" disabled><svg><use href="#plane"/></svg><span data-t="send"></span></button>
@@ -109,9 +117,17 @@
       </section>
     </div>
   </main>
+  <dialog id="broadcast" aria-labelledby="broadcastTitle">
+    <div class="bar"><h2 id="broadcastTitle" data-t="confirmBroadcast"></h2></div>
+    <p id="broadcastDetails"></p>
+    <div class="confirm-actions">
+      <button id="cancelBroadcast" type="button" data-t="cancel" autofocus></button>
+      <button id="confirmBroadcast" class="primary" type="button" data-t="broadcastNow"></button>
+    </div>
+  </dialog>
   <dialog id="guide" aria-labelledby="guideTitle">
     <div class="bar"><h2 id="guideTitle" data-t="guide"></h2><button id="close" data-label="close"><svg><use href="#closeIcon"/></svg></button></div>
-    <ol><li data-t="step1"></li><li data-t="step2"></li><li data-t="step3"></li><li data-t="step4"></li></ol>
+    <ol><li data-t="step1"></li><li data-t="step2"></li><li data-t="stepGroup"></li><li data-t="step3"></li><li data-t="step4"></li></ol>
     <p data-t="privacy"></p>
   </dialog>
   <div id="toast" role="status" hidden></div>

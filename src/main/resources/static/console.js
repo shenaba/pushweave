@@ -1,4 +1,5 @@
 import { labels } from './labels.js'
+import { audiencePicker } from './audience.js'
 
 const $ = id => document.getElementById(id)
 const all = selector => document.querySelectorAll(selector)
@@ -14,7 +15,7 @@ try {
 } catch {}
 const t = key => labels[key][lang === 'zh' ? 0 : 1]
 const time = ms => new Date(ms).toTimeString().slice(0, 8)
-const demoUsers = ['alice', 'bob', 'chen']
+const audience = audiencePicker({ t, request, changed: controls, fail })
 const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
 let session = null
@@ -92,6 +93,7 @@ function language(value) {
   $('feed').setAttribute('aria-label', t(view))
   if (sample !== null) fill(sample)
   error(errorKey)
+  audience.render()
   controls()
   render()
 }
@@ -125,13 +127,13 @@ function controls() {
   $('connect').disabled = !ready
   $('connect').replaceChildren(icon(status === 'idle' ? 'plug' : 'power'),
     t(status === 'online' ? 'disconnect' : status === 'busy' ? 'cancel' : 'connect'))
-  $('send').disabled = status !== 'online' || jwt || !!session?.sending
+  $('audience').disabled = !!session?.sending
+  $('send').disabled = status !== 'online' || jwt || !!session?.sending || !audience.target
   $('send').querySelector('span').textContent = t(session?.sending ? 'sending' : 'send')
   $('sendHint').hidden = !jwt
   $('sendHint').textContent = t('restricted')
   $('ping').disabled = status !== 'online'
   $('refreshInbox').disabled = status !== 'online'
-  $('to').setAttribute('list', demo ? 'users' : '')
   $('sent').textContent = session?.sent || 0
   $('received').textContent = session?.received || 0
 }
@@ -168,6 +170,7 @@ function disconnect(reason) {
   $('duration').textContent = '00:00:00'
   $('latency').textContent = ''
   activity = []
+  audience.clear()
   expanded.clear()
   visibleRows = 50
   $('toast').hidden = true
@@ -219,6 +222,7 @@ async function connect(event) {
         $('duration').textContent = new Date(Date.now() - current.started).toISOString().slice(11, 19)
       }, 1000)
       current.heartbeat = setInterval(() => ping(false), 30000)
+      audience.load(current)
       controls()
       render()
       refresh()
@@ -248,25 +252,31 @@ async function publish(event) {
   event.preventDefault()
   const current = session
   if (state() !== 'online' || current.mode === 'jwt' || current.sending) return
-  const userId = $('to').value.trim()
+  const target = audience.target
+  if (!target) return
   const message = {
     type: $('kind').value, title: $('subject').value.trim(), body: $('body').value.trim(),
     requireAck: $('require').checked
   }
-  if (!userId || !message.title || !message.body) return error('needText')
-  if (current.mode === 'demo' && !demoUsers.includes(userId)) return error('invalid')
+  if (!message.title || !message.body) return error('needText')
+  if (target.scope === 'company') {
+    if (!await audience.confirmCompany(message.title)) return
+    if (current !== session || target !== audience.target || state() !== 'online') return
+  }
   current.sending = true
   error()
   controls()
   try {
     const demo = current.mode === 'demo'
-    const { data } = demo
-      ? await request('playground/send', current.token, { userId, message }, current.abort.signal)
-      : await request('message/send/users', current.admin, { users: [userId], message }, current.abort.signal)
+    const route = target.scope === 'company' && !demo ? 'matched/allow-all' : target.scope
+    const { data } = await request((demo ? 'playground' : 'message') + '/send/' + route,
+      demo ? current.token : current.admin, { ...target.filters, message }, current.abort.signal)
     if (session !== current) return
     current.sent++
-    log({ kind: 'out', userId, message: { ...message, id: data.id }, raw: data })
-    if (view !== 'live' || matchMedia('(max-width: 940px)').matches) toast(t('outgoing') + ' → ' + userId)
+    const item = {kind: 'out', scope: target.scope, filters: target.filters,
+      message: { ...message, id: data.id }, raw: data}
+    log(item)
+    if (view !== 'live' || matchMedia('(max-width: 940px)').matches) toast(outgoingLabel(item))
   } catch (problem) {
     fail(current, problem)
   } finally {
@@ -378,7 +388,7 @@ function eventRow(item) {
   badge.append(icon(outgoing ? 'up' : kind === 'ack' ? 'checks' : 'down'))
   const content = element('div')
   const summary = element('div', 'summary')
-  const label = outgoing ? t('outgoing') + ' → ' + item.userId : kind === 'ack' ? t('acks') : t('incoming')
+  const label = outgoing ? outgoingLabel(item) : kind === 'ack' ? t('acks') : t('incoming')
   summary.append(element('strong', '', label), element('em', '', message.type))
   if (!outgoing && unread.has(message.id)) summary.append(element('span', '', t('unreadTag')))
   const stamp = element('time', '', time(item.receipt?.time ?? at))
@@ -390,6 +400,11 @@ function eventRow(item) {
   const id = button(message.id.slice(0, 8), () => copy(message.id))
   id.title = t('copyId') + ' · ' + message.id
   id.append(icon('copy'))
+  if (outgoing && (item.scope !== 'users' || item.filters.users.length > 1)) {
+    const details = Object.entries(item.filters).map(([field, values]) =>
+      t(field) + ' · ' + (Array.isArray(values) ? values.join(', ') : values))
+    content.append(element('div', 'audience-summary', details.join('  /  ')))
+  }
   const key = view + ':' + kind + ':' + message.id
   const raw = element('pre')
   function showJson(open) {
@@ -478,8 +493,10 @@ function drawRibbon() {
   }
 }
 
-function changeUser() {
-  $('to').value = $('mode').value === 'demo' ? $('sample').value : $('username').value
+function outgoingLabel(item) {
+  if (item.scope === 'users' && item.filters.users.length === 1) return t('outgoing') + ' → ' + item.filters.users[0]
+  const count = t(item.scope === 'company' ? 'companyCount' : 'groupCount').replace('{n}', item.raw.recipients)
+  return t('outgoing') + ' · ' + count
 }
 
 async function setup() {
@@ -490,11 +507,9 @@ async function setup() {
   $('help').onclick = () => $('guide').showModal()
   $('close').onclick = () => $('guide').close()
   $('ping').onclick = () => ping()
-  $('sample').onchange = $('username').oninput = changeUser
   $('mode').onchange = () => {
     $('secret').value = ''
     error()
-    changeUser()
     controls()
   }
   $('refreshInbox').onclick = refresh

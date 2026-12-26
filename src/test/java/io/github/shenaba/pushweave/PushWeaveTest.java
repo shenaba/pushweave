@@ -120,6 +120,24 @@ class PushWeaveTest {
     }
 
     @Test
+    void previewRequiresAdminAndMatchesTheRealDirectory() throws Exception {
+        String alice = token("alice");
+        String filter = """
+                {"deptIds":["studio"],"roleIds":["writer","reviewer"],"permissions":["publish"]}
+                """;
+        call(publishPort, "send/options", alice, null, 401);
+        call(publishPort, "send/preview/matched", alice, filter, 401);
+        assertThat(call(publishPort, "send/options", ADMIN, null, 200).path("users").size()).isEqualTo(3);
+        JsonNode result = call(publishPort, "send/preview/matched", ADMIN, filter, 200);
+        assertThat(result.path("recipients").asInt()).isOne();
+        assertThat(result.path("users").get(0).asText()).isEqualTo("alice");
+        call(publishPort, "send/preview/company", ADMIN, "{}", 400);
+        call(publishPort, "send/preview/matched", ADMIN, "{}", 400);
+        call(publishPort, "send/preview/users", ADMIN, "{}", 400);
+        call(publishPort, "send/preview/all", ADMIN, "{}", 400);
+    }
+
+    @Test
     void routesToIntersectionIncludingOfflineUsers() throws Exception {
         String alice = token("alice");
         String bob = token("bob");

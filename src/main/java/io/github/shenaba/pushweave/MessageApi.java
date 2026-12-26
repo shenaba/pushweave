@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -51,33 +52,59 @@ final class MessageApi {
     Result<?> direct(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
                      @RequestBody PushRequest request) {
         tokens.requireAdmin(auth);
-        require(!request.users().isEmpty(), "users is required");
-        return send(request);
+        return send("users", request);
     }
 
     @PostMapping("/send/matched")
     Result<?> filtered(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
                        @RequestBody PushRequest request) {
         tokens.requireAdmin(auth);
-        require(request.hasTarget(), "Add at least one user or group filter");
-        return send(request);
+        return send("matched", request);
     }
 
     @PostMapping("/send/matched/allow-all")
     Result<?> broadcast(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
                         @RequestBody PushRequest request) {
         tokens.requireAdmin(auth);
-        require(request.companyId() != null, "companyId is required for a broadcast");
-        return send(request);
+        return send("company", request);
     }
 
-    Result<?> send(PushRequest request) {
+    @GetMapping("/send/options")
+    Result<?> options(@RequestHeader(name = AUTHORIZATION, required = false) String auth) {
+        tokens.requireAdmin(auth);
+        return Result.ok(directory.options());
+    }
+
+    @PostMapping("/send/preview/{scope}")
+    Result<?> preview(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
+                      @PathVariable String scope, @RequestBody PushRequest request) {
+        tokens.requireAdmin(auth);
+        return preview(scope, request);
+    }
+
+    Result<?> preview(String scope, PushRequest request) {
+        var recipients = recipients(scope, request);
+        return Result.ok(Map.of("recipients", recipients.size(),
+                "users", recipients.stream().limit(20).toList()));
+    }
+
+    private List<String> recipients(String scope, PushRequest request) {
+        switch (scope) {
+            case "users" -> require(!request.users().isEmpty(), "users is required");
+            case "matched" -> require(request.hasTarget(), "Add at least one user or group filter");
+            case "company" -> require(request.companyId() != null, "companyId is required for a broadcast");
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown scope");
+        }
+        require(request.users().stream().allMatch(directory::contains), "Unknown recipient");
+        return directory.select(request);
+    }
+
+    Result<?> send(String scope, PushRequest request) {
         ObjectNode message = request.message();
         require(message != null && message.path("type").isTextual() && !message.path("type").asText().isBlank(),
                 "message.type is required");
         require(!message.has("requireAck") || message.path("requireAck").isBoolean(), "Expected boolean requireAck");
-        require(request.users().stream().allMatch(directory::contains), "Unknown recipient");
-        var recipients = directory.select(request);
+        var recipients = recipients(scope, request);
         String id = UUID.randomUUID().toString();
         message.put("id", id);
         message.put("time", System.currentTimeMillis());

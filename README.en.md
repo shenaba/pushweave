@@ -26,6 +26,20 @@ Open the [local WebSocket playground](http://127.0.0.1:8080/). Use the language 
 3. Open **Unread** and click **Mark read**. Delivery and read state are independent. Click **PING** to measure the round trip.
 4. To try offline replay, send to `bob`, then connect as `bob` in a second tab. Receipts appear on the receiving connection that sent the ACK. Disconnecting clears local activity while server-side unread messages remain available.
 
+### Test group delivery
+
+After connecting, choose an audience in **Compose**. The page loads options from the user directory and previews the match count and first 20 user IDs, including offline users. Sending is disabled when nobody matches.
+
+| Audience | Example | Recipients |
+| --- | --- | --- |
+| Users | Select `bob` and `chen`, then deselect the default `alice` | `bob`, `chen` |
+| Group | Department `studio` | `alice`, `bob` |
+| Group | Add position `editor` to department `studio` | `alice` |
+| Group | Positions `editor` and `designer`, plus role `reviewer` | `bob` |
+| Company | Select `north`, review the company, count and title, then confirm | `alice`, `bob` |
+
+Choose at most one company. Departments, positions, roles, permissions and users support multiple selections. A recipient must match at least one value in each selected row. Use **Company** for company-wide broadcasts. Switching audience modes clears the previous selection.
+
 ![PushWeave showing a push, its delivery and the server acknowledgement](docs/playground-en.png)
 
 **Local testing only.** The `playground` profile binds to `127.0.0.1`, uses an ephemeral signing key and in-memory inboxes, and offers three sample identities, `alice`, `bob` and `chen`. Anyone who can access this demo can choose any sample identity. Keep it off public proxies and use test data only. Press Ctrl+C to stop. Restarting clears demo messages.

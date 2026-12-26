@@ -11,6 +11,8 @@ Send `Authorization: Bearer <credential>` on each HTTP request. Trusted backends
 | Method | Path | Credential | Purpose |
 | --- | --- | --- | --- |
 | POST | `/message/token` | Admin key | Exchange `{"userId":"alice"}` for `data.token` and `data.expiresIn` in seconds |
+| GET | `/message/send/options` | Admin key | List selectable user, company, department, position, role and permission IDs |
+| POST | `/message/send/preview/{scope}` | Admin key | Preview recipients without sending or writing to inboxes |
 | POST | `/message/send/users` | Admin key | Send to an explicit, nonempty `users` list |
 | POST | `/message/send/matched` | Admin key | Target at least one user or group filter |
 | POST | `/message/send/matched/allow-all` | Admin key | Broadcast within a required `companyId`, optionally narrowing the audience with more filters |
@@ -18,6 +20,14 @@ Send `Authorization: Bearer <credential>` on each HTTP request. Trusted backends
 | GET | `/message/msg/getUnreadMessages` | User JWT | List the current user’s unread messages |
 | GET | `/message/msg/getAllMessages` | User JWT | List history, optionally bounded by `dateFrom` and `dateTo` |
 | POST | `/message/msg/markAsRead` | User JWT | Mark a batch as read with `{"msgIds":["message-id"]}` |
+
+## Preview recipients
+
+`GET /message/send/options` returns distinct, sorted IDs for each field. When sending, use a single string for `companyId` and arrays for `users`, `deptIds`, `postIds`, `roleIds` and `permissions`.
+
+Use `users`, `matched` or `company` as the preview scope for direct, filtered or company-wide delivery. Submit only the filters. The server uses the same matching rules for preview and delivery and resolves the audience again when sending.
+
+For example, post `{"deptIds":["studio"],"postIds":["editor","designer"]}` to `/message/send/preview/matched`. With the sample directory the response is `{"code":0,"data":{"recipients":2,"users":["alice","bob"]}}`. The count includes every match and the list contains the first 20 IDs in sorted order.
 
 ## Targeting recipients
 

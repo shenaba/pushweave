@@ -19,16 +19,18 @@ import static org.springframework.http.HttpHeaders.AUTHORIZATION;
 final class PlaygroundApi {
     private static final Set<String> USERS = Set.of("alice", "bob", "chen");
     private final boolean demo;
+    private final Directory directory;
     private final Tokens tokens;
     private final MessageApi messages;
 
-    PlaygroundApi(Environment env, Settings settings, Tokens tokens, MessageApi messages) {
+    PlaygroundApi(Environment env, Settings settings, Tokens tokens, MessageApi messages, Directory directory) {
+        this.directory = directory;
         this.tokens = tokens;
         this.messages = messages;
         demo = env.matchesProfiles("playground");
         if (demo && (!"127.0.0.1".equals(env.getProperty("server.address"))
                 || settings.redis() || !settings.jwtSecret().isEmpty()
-                || !"classpath:users.json".equals(settings.directory()))) {
+                || !"classpath:users.json".equals(settings.directory()) || !directory.users().equals(USERS))) {
             throw new IllegalStateException("The playground requires loopback, sample users, memory and a temporary JWT secret");
         }
     }
@@ -59,7 +61,38 @@ final class PlaygroundApi {
                               @RequestBody SamplePush push, HttpServletRequest request) {
         requireDemo(request, push.userId());
         tokens.authenticate(auth);
-        return messages.send(new PushRequest(Set.of(push.userId()), null, null, null, null, null, push.message()));
+        return messages.send("users", new PushRequest(Set.of(push.userId()), null, null, null, null, null, push.message()));
+    }
+
+    @GetMapping("/send/options")
+    MessageApi.Result<?> options(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
+                                  HttpServletRequest request, HttpServletResponse response) {
+        requireSession(request, auth);
+        response.setHeader("Cache-Control", "no-store");
+        return MessageApi.Result.ok(directory.options());
+    }
+
+    @PostMapping(value = "/send/preview/{scope}", consumes = "application/json")
+    MessageApi.Result<?> preview(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
+                                 @PathVariable String scope, @RequestBody PushRequest push,
+                                 HttpServletRequest request) {
+        requireSession(request, auth);
+        return messages.preview(scope, push);
+    }
+
+    @PostMapping(value = "/send/{scope}", consumes = "application/json")
+    MessageApi.Result<?> publish(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
+                                 @PathVariable String scope, @RequestBody PushRequest push,
+                                 HttpServletRequest request) {
+        requireSession(request, auth);
+        return messages.send(scope, push);
+    }
+
+    private void requireSession(HttpServletRequest request, String auth) {
+        if (!available(request)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
+        tokens.authenticate(auth);
     }
 
     private void requireDemo(HttpServletRequest request, String user) {
