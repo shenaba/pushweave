@@ -82,6 +82,19 @@ class PushWeaveTest {
     }
 
     @Test
+    void playgroundIsDisabledInNormalDeployments() throws Exception {
+        var url = "http://127.0.0.1:" + readPort;
+        var response = HTTP.send(HttpRequest.newBuilder(URI.create(url + "/playground/token"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"userId\":\"alice\"}")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(404);
+        var page = HTTP.send(HttpRequest.newBuilder(URI.create(url + "/")).build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(page.statusCode()).isEqualTo(200);
+        assertThat(page.body()).contains("PushWeave").doesNotContain(ADMIN, SECRET);
+    }
+
+    @Test
     void separatesAdminAndUserCredentials() throws Exception {
         String alice = token("alice");
         call(publishPort, "token", alice, "{\"userId\":\"bob\"}", 401);
@@ -163,6 +176,13 @@ class PushWeaveTest {
             String liveId = live.get("id").asText();
             assertThat(tablet.nextId()).isEqualTo(liveId);
             assertThat(phone.nextId()).isEqualTo(liveId);
+
+            String ackId = push("\"users\":[\"chen\"]", "RECEIPT", true).get("id").asText();
+            assertThat(tablet.nextId()).isEqualTo(ackId);
+            assertThat(phone.nextId()).isEqualTo(ackId);
+            assertThat(phone.ack(ackId).get("acknowledged").asBoolean()).isTrue();
+            assertThat(tablet.ack(ackId).get("acknowledged").asBoolean()).isFalse();
+            assertThat(unread(chen).findValuesAsText("id")).contains(ackId);
         }
         push("\"users\":[\"chen\"]", "EPHEMERAL", false);
         try (var reopened = new Socket(chen, false)) {
@@ -214,6 +234,14 @@ class PushWeaveTest {
         void ping() throws InterruptedException {
             send("PING");
             assertThat(frames.poll(5, TimeUnit.SECONDS)).isEqualTo("PONG");
+        }
+
+        JsonNode ack(String id) throws Exception {
+            send("{\"type\":\"ACK\",\"receipt\":true,\"id\":\"" + id + "\"}");
+            var receipt = JSON.readTree(frames.poll(5, TimeUnit.SECONDS));
+            assertThat(receipt.path("type").asText()).isEqualTo("ACK_RECEIPT");
+            assertThat(receipt.path("messageId").asText()).isEqualTo(id);
+            return receipt;
         }
 
         String nextId() throws Exception {

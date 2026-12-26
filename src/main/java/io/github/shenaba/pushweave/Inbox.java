@@ -26,7 +26,8 @@ interface Inbox {
 
     void markRead(String user, Set<String> ids);
 
-    void acknowledge(String user, String id);
+    /** True only when this call removed a pending delivery. */
+    boolean acknowledge(String user, String id);
 
     void heartbeat(String user, String task);
 

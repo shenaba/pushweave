@@ -1,0 +1,9 @@
+# Explicit, isolated local playground. Never use this profile for a deployment.
+server:
+  address: 127.0.0.1
+pushweave:
+  admin-key: ${random.uuid}
+  jwt-secret: ""
+  directory: classpath:users.json
+  redis: false
+  inbox-size: 100

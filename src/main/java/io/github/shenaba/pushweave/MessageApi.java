@@ -71,7 +71,7 @@ final class MessageApi {
         return send(request);
     }
 
-    private Result<?> send(PushRequest request) {
+    Result<?> send(PushRequest request) {
         ObjectNode message = request.message();
         require(message != null && message.path("type").isTextual() && !message.path("type").asText().isBlank(),
                 "message.type is required");

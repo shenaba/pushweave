@@ -168,7 +168,16 @@ final class SocketEndpoint extends TextWebSocketHandler implements WebSocketConf
             String id = command.path("id").asText("");
             String task = command.path("data").path("taskId").asText("");
             if ("ACK".equals(command.path("type").asText()) && !id.isBlank()) {
-                inbox.acknowledge(user, id);
+                boolean acknowledged = inbox.acknowledge(user, id);
+                // Legacy ACK frames are deliberately silent.
+                if (command.path("receipt").asBoolean(false)) {
+                    var reply = mapper.createObjectNode()
+                            .put("type", "ACK_RECEIPT")
+                            .put("messageId", id)
+                            .put("acknowledged", acknowledged)
+                            .put("time", System.currentTimeMillis());
+                    send(client, new TextMessage(reply.toString()));
+                }
                 return;
             }
             if ("TASK_PAGE_HEARTBEAT".equals(command.path("type").asText()) && task.matches("[a-zA-Z0-9._-]{1,128}")) {

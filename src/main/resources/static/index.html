@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>PushWeave · WebSocket</title>
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="console.css">
+  <script type="module" src="console.js"></script>
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path d="M9 22v-4c0-1 .4-1.6.8-2C6 15.6 3 14.5 3 9.5c0-1.5.6-2.8 1.6-3.8C4.4 5 4 3.5 4.8 2c0 0 1.5-.5 4.3 1.4a13 13 0 0 1 5.8 0C17.7 1.5 19.2 2 19.2 2c.8 1.5.4 3 .2 3.7C20.4 6.7 21 8 21 9.5c0 5-3 6.1-6.8 6.5.5.5.8 1.2.8 2v4M9 19c-3 1-4 .3-5-1.3-.5-1-1-1.4-2-1.7"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v10a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="plug" viewBox="0 0 24 24"><path d="m14 5 5 5m-2-2 5-5M10 19l-5-5m2 2-5 5m13-9 2 2-4 4a4 4 0 0 1-6-6l4-4 2 2m-4 1 4 4"/></symbol>
+    <symbol id="power" viewBox="0 0 24 24"><path d="M6 5a9 9 0 1 0 12 0M12 2v10"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M21 4v6h-6M3 20v-6h6M4 9a8.5 8.5 0 0 1 15-3l2 4M3 14l2 4a8.5 8.5 0 0 0 15-3"/></symbol>
+    <symbol id="plane" viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3.5-7.5L3 10Zm7.5 3.5L21 3"/></symbol>
+    <symbol id="wave" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
+    <symbol id="inbox" viewBox="0 0 24 24"><path d="M2 13h6l2 3h4l2-3h6M2 13l4-9h12l4 9v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-6Z"/></symbol>
+    <symbol id="checks" viewBox="0 0 24 24"><path d="m2 12 5 5L18 6m-7 10 2 2 9-10"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="closeIcon" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 4v16m-6-6 6 6 6-6"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 4v16m-6-10 6-6 6 6"/></symbol>
+    <symbol id="server" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.2M7 17h.2"/></symbol>
+  </svg>
+  <header>
+    <div class="shell nav">
+      <div class="brand"><img src="mark.svg" alt="" width="34" height="34">PushWeave</div>
+      <nav>
+        <button id="help"><svg><use href="#book"/></svg><span data-t="guide"></span></button>
+        <a href="https://github.com/shenaba/pushweave" target="_blank" rel="noopener noreferrer" aria-label="GitHub"><svg><use href="#github"/></svg><span>GitHub</span></a>
+        <div class="languages"><button id="zh" lang="zh-CN">中文</button><button id="en" lang="en">EN</button></div>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="panel connection">
+      <div class="hero">
+        <svg class="mesh" viewBox="0 0 800 160" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="ribbon"><stop stop-color="#4559ff" stop-opacity="0"/><stop offset=".35" stop-color="#577aff"/><stop offset=".68" stop-color="#4ce0ff"/><stop offset="1" stop-color="#727aff"/></linearGradient>
+            <linearGradient id="violet"><stop stop-color="#687aff" stop-opacity="0"/><stop offset=".45" stop-color="#765aff"/><stop offset=".85" stop-color="#4383ff"/><stop offset="1" stop-color="#6dbbff"/></linearGradient>
+          </defs>
+          <g id="threads" fill="none"></g>
+        </svg>
+        <div class="headline"><h1 data-t="title"></h1><span id="status" role="status"></span></div>
+        <div class="endpoint"><svg><use href="#server"/></svg><code id="url"></code><button id="copyUrl" data-label="copy"><svg><use href="#copy"/></svg></button></div>
+      </div>
+      <form id="connection" autocomplete="off">
+        <div class="credentials">
+          <label id="modeBox"><span data-t="auth"></span><select id="mode" disabled>
+            <option value="demo" data-t="demo"></option>
+            <option value="admin" data-t="admin"></option>
+            <option value="jwt" data-t="jwt"></option>
+          </select></label>
+          <label id="identity"><span data-t="as"></span>
+            <span class="with-icon"><svg><use href="#user"/></svg><select id="sample" aria-label="Demo user"><option>alice</option><option>bob</option><option>chen</option></select>
+            <input id="username" value="alice" maxlength="128" hidden></span>
+          </label>
+          <label id="secretBox" hidden><span id="secretLabel"></span><input id="secret" type="password" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+        </div>
+        <label class="toggle"><input id="auto" type="checkbox" role="switch"><span data-t="auto"></span></label>
+        <button class="primary" id="connect" disabled><svg><use href="#plug"/></svg><span data-t="connect"></span></button>
+      </form>
+    </section>
+    <div id="alert" role="alert" hidden></div>
+    <div class="workspace">
+      <section class="panel composer">
+        <div class="bar">
+          <h2><svg><use href="#plane"/></svg><span data-t="compose"></span></h2>
+          <button type="button" id="example" class="link"><svg><use href="#refresh"/></svg><span data-t="example"></span></button>
+        </div>
+        <form id="composer" novalidate>
+          <div class="row">
+            <label><span data-t="to"></span><input id="to" value="alice" list="users" maxlength="128" required autocomplete="off"></label>
+            <datalist id="users"><option value="alice"></option><option value="bob"></option><option value="chen"></option></datalist>
+            <label><span data-t="type"></span><select id="kind"><option>NOTICE</option><option>ALERT</option><option>REVIEW</option><option>INFO</option></select></label>
+          </div>
+          <label><span data-t="subject"></span><input id="subject" required maxlength="160" autocomplete="off"></label>
+          <label><span data-t="body"></span><span class="text-field"><textarea id="body" rows="3" maxlength="2000" required></textarea><span id="length"></span></span></label>
+          <label class="toggle request"><span data-t="require"></span><input id="require" type="checkbox" role="switch" checked></label>
+          <button class="primary" id="send" disabled><svg><use href="#plane"/></svg><span data-t="send"></span></button>
+          <small id="sendHint" hidden></small>
+        </form>
+      </section>
+      <section class="panel monitor">
+        <div class="bar">
+          <div class="views" role="group">
+            <button data-view="live"><svg><use href="#wave"/></svg><span data-t="live"></span></button>
+            <button data-view="unread"><svg><use href="#inbox"/></svg><span data-t="unread"></span><b id="unreadCount">0</b></button>
+            <button data-view="acks"><svg><use href="#checks"/></svg><span data-t="acks"></span><b id="ackCount">0</b></button>
+          </div>
+          <button id="clear" class="icon" data-label="clear"><svg><use href="#trash"/></svg></button>
+          <button id="refreshInbox" class="icon" data-label="refresh" hidden><svg><use href="#refresh"/></svg></button>
+        </div>
+        <div id="feed" role="region" tabindex="0"></div>
+        <div class="metrics">
+          <span><i class="dot"></i><code id="duration">00:00:00</code></span>
+          <span><svg><use href="#up"/></svg><span data-t="sent"></span><strong id="sent">0</strong></span>
+          <span><svg><use href="#down"/></svg><span data-t="received"></span><strong id="received">0</strong></span>
+          <button id="ping" disabled><svg><use href="#wave"/></svg><span>PING</span><code id="latency"></code></button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <dialog id="guide" aria-labelledby="guideTitle">
+    <div class="bar"><h2 id="guideTitle" data-t="guide"></h2><button id="close" data-label="close"><svg><use href="#closeIcon"/></svg></button></div>
+    <ol><li data-t="step1"></li><li data-t="step2"></li><li data-t="step3"></li><li data-t="step4"></li></ol>
+    <p data-t="privacy"></p>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>

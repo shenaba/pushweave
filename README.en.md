@@ -8,7 +8,29 @@
 
 PushWeave is a standalone Java 17 notification service. Send JSON over HTTP and deliver it to every connected device over WebSocket. Offline users receive pending messages when they reconnect. Start with an in-memory inbox on one node, or share inboxes across nodes with Redis.
 
-[Quick start](#quick-start) · [Architecture](#architecture) · [Delivery flow](#delivery-flow) · [Examples](#examples) · [Configuration and deployment](#configuration-and-deployment) · [API reference](API.en.md)
+[WebSocket playground](#websocket-playground) · [Quick start](#quick-start) · [Architecture](#architecture) · [Delivery flow](#delivery-flow) · [Examples](#examples) · [Configuration and deployment](#configuration-and-deployment) · [API reference](API.en.md)
+
+## WebSocket playground
+
+Run the local demo from the repository root with JDK 17 and Maven 3.9. The JAR includes the browser client. No frontend build, credentials or Redis instance are required.
+
+```sh
+mvn clean package
+java -jar target/pushweave-0.1.0.jar --spring.profiles.active=playground
+```
+
+Open the [local WebSocket playground](http://127.0.0.1:8080/). Use the language switch in the upper right to choose English or Chinese.
+
+1. Select `alice` and click **Connect**. Keep the default recipient and **Require ACK** enabled, then click **Send message**.
+2. In **Live**, inspect the HTTP acceptance and the incoming WebSocket message. Click **Send ACK** and open **ACKs** to check the server receipt. Enable **Auto ACK** to acknowledge subsequent incoming messages automatically.
+3. Open **Unread** and click **Mark read**. Delivery and read state are independent. Click **PING** to measure the round trip.
+4. To try offline replay, send to `bob`, then connect as `bob` in a second tab. Receipts appear on the receiving connection that sent the ACK. Disconnecting clears local activity while server-side unread messages remain available.
+
+![PushWeave showing a push, its delivery and the server acknowledgement](docs/playground-en.png)
+
+**Local testing only.** The `playground` profile binds to `127.0.0.1`, uses an ephemeral signing key and in-memory inboxes, and offers three sample identities, `alice`, `bob` and `chen`. Anyone who can access this demo can choose any sample identity. Keep it off public proxies and use test data only. Press Ctrl+C to stop. Restarting clears demo messages.
+
+The same page works in normal mode. User JWTs allow receiving notifications, checking unread messages, marking them read and sending ACKs and PINGs. On a local test server, a dedicated development admin key also enables token issuance and publishing. Never enter a production key. The page persists only the language preference.
 
 ## Quick start
 

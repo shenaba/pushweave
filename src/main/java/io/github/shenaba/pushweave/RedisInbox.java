@@ -113,8 +113,8 @@ final class RedisInbox implements Inbox {
     }
 
     @Override
-    public void acknowledge(String user, String id) {
-        redis.opsForSet().remove(mailbox(user) + "pending", id);
+    public boolean acknowledge(String user, String id) {
+        return Long.valueOf(1).equals(redis.opsForSet().remove(mailbox(user) + "pending", id));
     }
 
     @Override

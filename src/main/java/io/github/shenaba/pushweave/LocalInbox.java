@@ -98,11 +98,9 @@ final class LocalInbox implements Inbox {
     }
 
     @Override
-    public synchronized void acknowledge(String user, String id) {
+    public synchronized boolean acknowledge(String user, String id) {
         Mailbox box = mailboxes.get(user);
-        if (box != null) {
-            box.pending.remove(id);
-        }
+        return box != null && box.pending.remove(id);
     }
 
     @Override

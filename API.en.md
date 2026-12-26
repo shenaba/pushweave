@@ -62,6 +62,22 @@ Each notification frame contains the contents of the original `message` object p
 
 Task IDs can contain 1–128 ASCII letters, digits, dots, underscores or hyphens.
 
+### Optional ACK receipts
+
+Standard ACKs remain silent. To request a server receipt, send the following text frame from the receiving client.
+
+```json
+{"type":"ACK","id":"message-id","receipt":true}
+```
+
+The server replies only to the connection that sent the ACK.
+
+```json
+{"type":"ACK_RECEIPT","messageId":"message-id","acknowledged":true,"time":1798000000000}
+```
+
+`acknowledged: true` means this operation removed the pending flag for the current user. A value of `false` means no matching pending record existed, for example after a duplicate ACK, expiry or exclusion from replay. The server supplies `time` in Unix milliseconds. Receipts do not change unread state.
+
 ### Replay and read state
 
 1. On connection, pending messages replay oldest first. Types excluded by offline rules receive live delivery only.
