@@ -1,8 +1,7 @@
--- One mailbox per hash slot. The four keys share the same lifetime and eviction policy.
+-- The shared body has its own TTL. Only remove legacy hash entries, never renew their TTL.
 local index, bodies, unread, pending = unpack(KEYS)
-local id, timestamp, payload, cutoff, limit, ttl, trackRead, replay = unpack(ARGV)
+local id, timestamp, cutoff, limit, ttl, trackRead, replay = unpack(ARGV)
 redis.call('ZADD', index, timestamp, id)
-redis.call('HSET', bodies, id, payload)
 if trackRead == '1' then redis.call('SADD', unread, id) end
 if replay == '1' then redis.call('SADD', pending, id) end
 
@@ -16,7 +15,7 @@ local function evict(ids)
 end
 evict(redis.call('ZRANGEBYSCORE', index, '-inf', '(' .. cutoff))
 evict(redis.call('ZRANGE', index, 0, -tonumber(limit) - 1))
-for _, key in ipairs(KEYS) do
+for _, key in ipairs({index, unread, pending}) do
     redis.call('PEXPIRE', key, ttl)
 end
 return 1

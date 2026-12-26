@@ -5,16 +5,20 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Set;
 
-interface Inbox {
+public interface Inbox {
     enum View { HISTORY, UNREAD, PENDING }
 
-    record Delivery(List<String> users, ObjectNode message) {
+    record Delivery(List<String> users, Broadcast broadcast) {
+        ObjectNode message() {
+            return broadcast.request().message();
+        }
+
         String id() {
-            return message.path("id").asText();
+            return message().path("id").asText();
         }
 
         long time() {
-            return message.path("time").asLong();
+            return message().path("time").asLong();
         }
     }
 

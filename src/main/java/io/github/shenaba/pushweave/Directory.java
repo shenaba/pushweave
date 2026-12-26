@@ -1,31 +1,42 @@
 package io.github.shenaba.pushweave;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.springframework.core.io.ResourceLoader;
+import io.github.shenaba.pushweave.UserDirectory.Profile;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 
 @Component
-final class Directory {
-    record Profile(String companyId, String deptId, Set<String> postIds, Set<String> roleIds, Set<String> permissions) {}
-
+public final class Directory {
     private final Map<String, Profile> profiles;
+    private final String revision;
 
-    Directory(Settings settings, ResourceLoader loader, ObjectMapper mapper) throws IOException {
-        try (var stream = loader.getResource(settings.directory()).getInputStream()) {
-            profiles = Map.copyOf(mapper.readValue(stream, new TypeReference<Map<String, Profile>>() {}));
-        }
+    Directory(UserDirectory source, ObjectMapper mapper) throws IOException, NoSuchAlgorithmException {
+        profiles = Map.copyOf(source.load());
+        // A stale subscriber must never route a broadcast to users outside the sender's snapshot.
+        var snapshot = mapper.writeValueAsBytes(new TreeMap<>(profiles));
+        revision = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(snapshot));
         if (profiles.isEmpty() || profiles.keySet().stream().anyMatch(id -> !id.matches("[a-zA-Z0-9._@-]{1,128}"))) {
             throw new IllegalArgumentException("Use a non-empty directory with valid user IDs");
         }
+    }
+
+    public String revision() {
+        return revision;
+    }
+
+    public Profile profile(String id) {
+        return profiles.get(id);
     }
 
     Set<String> users() {

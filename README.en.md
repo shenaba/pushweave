@@ -19,7 +19,7 @@ mvn clean package
 java -jar target/pushweave-0.1.0.jar --spring.profiles.active=playground
 ```
 
-Open the [local WebSocket playground](http://127.0.0.1:8080/). Use the language switch in the upper right to choose English or Chinese.
+Open the [local WebSocket playground](http://127.0.0.1:8080/). Use the language switch in the upper right to choose English or Chinese. **Use the same host and port for every demo tab.** Each playground process has independent in-memory inboxes.
 
 1. Select `alice` and click **Connect**. Keep the default recipient and **Require ACK** enabled, then click **Send message**.
 2. In **Live**, inspect the HTTP acceptance and the incoming WebSocket message. Click **Send ACK** and open **ACKs** to check the server receipt. Enable **Auto ACK** to acknowledge subsequent incoming messages automatically.
@@ -83,28 +83,41 @@ Acknowledged and marked as read
 
 ## Architecture
 
-HTTP and WebSocket share one port. PushWeave loads its user directory at startup and matches recipients by user ID, company, department, position, role and permission. Each deployment uses one of the two inbox implementations below.
+Spring Boot shares one Reactor Netty listener between HTTP and WebSocket. After the upgrade, native Netty handlers aggregate frames, detect idle clients and process commands. Each channel carries a `UserSession`, so one user can have multiple devices. Worker threads handle authentication and Redis operations outside the network event loops.
 
 ```mermaid
 flowchart TB
     App["Application server"] -->|Admin key| API["HTTP API · MessageApi"]
-    Dir["User directory · users.json"] -->|Match recipients| API
+    Dir["UserDirectory · snapshot"] -->|Match recipients| API
+    Dir -->|Bind profile| Auth["WebSocketAuthHandler"]
+    Client["User devices"] -->|/ws handshake| Auth
+    Auth --> Manager["SessionManager · ChannelGroup and user/company indexes"]
     API -->|Single node| Local[("In-memory inbox")]
-    API -->|Multiple nodes| Redis[("Shared Redis inbox")]
-    Local -->|Local event| WS["WebSocket connections per node"]
-    Redis -->|Redis Pub/Sub| WS
-    WS <-->|/ws · Notifications and ACKs| Client["User devices"]
+    API -->|Multiple nodes| Redis[("Redis · shared bodies and personal indexes")]
+    Local --> Event["Spring · SendMessageEvent"]
+    Redis -->|Pub/Sub| Listener["RedisMessageListener"]
+    Listener --> Event
+    Event --> Match["WebSocketSendEventHandler · match local channels"]
+    Manager --> Match
+    Match -->|Netty text frame| Client
+    Client -->|PING and ACK| Handler["WebSocketHandler"]
+    Handler --> Manager
+    Handler -->|Acknowledge| Inbox["Local or Redis inbox"]
     Client -.->|JWT · List and mark read| API
     classDef service fill:#e5efff,stroke:#3765a2,color:#132f59
     classDef storage fill:#dff6ee,stroke:#238266,color:#134838
-    class API,WS service
+    class API,Auth,Manager,Match,Handler service
     class Local,Redis storage
 ```
 
 | Mode | How delivery works | What survives a restart |
 | --- | --- | --- |
-| Single node, default | `LocalInbox` stores messages in memory and emits a local event. The process sends the message to its connected devices. | A restart clears all inboxes. It also invalidates tokens unless you set a fixed JWT secret. |
-| Redis | `RedisInbox` writes each inbox before publishing to Redis Pub/Sub. Each node delivers to its own connected devices. | App restarts preserve messages held in Redis. Redis restarts depend on its persistence settings. |
+| Single node, default | `LocalInbox` shares message bodies in memory and publishes Spring events to local connections. | A restart clears all inboxes. It also invalidates tokens unless you set a fixed JWT secret. |
+| Redis | `RedisInbox` stores one body, updates each user’s indexes with Lua, then broadcasts the original filters and message. Each node checks its own connections. | App restarts preserve messages held in Redis. Redis restarts depend on its persistence settings. |
+
+**Group delivery and sessions** use the same matching rules as previews and inboxes. Explicit users and companies have channel indexes. Other filters scan the local channel pool. Group broadcasts carry the filters without expanding the roster on the wire. Redis tracks each connection for 90 seconds independently, so closing one device leaves the others online. Pending delivery never depends on presence counts.
+
+**Integration points** are Spring beans. Implement [UserDirectory](src/main/java/io/github/shenaba/pushweave/UserDirectory.java) to supply a startup snapshot mapping user IDs to profiles from your identity service. The default reads `users.json`. Implement [Authentication](src/main/java/io/github/shenaba/pushweave/Authentication.java) to replace default JWT handling, including admin checks, credential issuance and authentication. Use consistent IDs, directory snapshots and authentication settings across nodes.
 
 ## Delivery flow
 
@@ -112,8 +125,10 @@ The diagram follows one recipient under the default replay policy. If nobody mat
 
 ```mermaid
 flowchart TD
-    Start["Validate request and match users"] --> Save["Save to each recipient’s inbox"]
-    Save --> Send["Send to online devices"]
+    Start["Validate request and match users"] --> Body["Store one message body"]
+    Body --> Save["Update history, unread and pending indexes per user"]
+    Save --> Notify["Broadcast filters and message, match local channels"]
+    Notify --> Send["Deduplicate by channel and ID, send to online devices"]
     Send -->|Write OK, no ACK required| Done["Clear pending flag"]
     Send -->|Write OK, ACK required| Ack{"Got ACK?"}
     Send -->|Offline or all writes failed| Wait["Keep pending"]
@@ -292,6 +307,8 @@ java -jar target/pushweave-0.1.0.jar
 ```
 
 Configure Redis persistence, access control, authentication and TLS for your deployment. A Pub/Sub interruption can cause missed live pushes. Use history or reconnect to replay pending messages still within retention limits.
+
+**Upgrading an existing PushWeave installation** preserves reads of per-user message bodies until expiry or eviction. New messages share one body per ID until its TTL expires. The channel has changed to `<namespace>:broadcast:v2`. Pause publishers, upgrade every node in a namespace together, then resume publishing. Avoid mixing versions. Nodes with a different directory revision log a warning and skip the live broadcast. Align the directories and reconnect to replay pending messages still within retention.
 
 ### Docker
 

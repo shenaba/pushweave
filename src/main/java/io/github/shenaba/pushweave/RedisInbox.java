@@ -3,22 +3,28 @@ package io.github.shenaba.pushweave;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.shenaba.pushweave.netty.listener.RedisMessageListener;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
+import org.springframework.data.redis.connection.ReturnType;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.data.redis.listener.ChannelTopic;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
 
 @Component
 @ConditionalOnProperty(name = "pushweave.redis", havingValue = "true")
@@ -27,28 +33,35 @@ final class RedisInbox implements Inbox {
     private final Settings settings;
     private final ObjectMapper mapper;
     private final String topic;
-    private final DefaultRedisScript<Long> append = new DefaultRedisScript<>();
+    private final byte[] append;
 
-    RedisInbox(StringRedisTemplate redis, Settings settings, ObjectMapper mapper) {
+    RedisInbox(StringRedisTemplate redis, Settings settings, ObjectMapper mapper) throws IOException {
         this.redis = redis;
         this.settings = settings;
         this.mapper = mapper;
-        topic = settings.namespace() + ":deliver";
-        append.setLocation(new ClassPathResource("append.lua"));
-        append.setResultType(Long.class);
+        topic = settings.namespace() + ":broadcast:v2";
+        append = new ClassPathResource("append.lua").getContentAsByteArray();
     }
 
     @Bean
-    RedisMessageListenerContainer subscription(RedisConnectionFactory connection, ApplicationEventPublisher events) {
+    ThreadPoolTaskExecutor broadcastWorker() {
+        var worker = new ThreadPoolTaskExecutor();
+        worker.setCorePoolSize(1);
+        worker.setMaxPoolSize(1);
+        worker.setQueueCapacity(2048);
+        worker.setThreadNamePrefix("pushweave-broadcast-");
+        return worker;
+    }
+
+    @Bean
+    RedisMessageListenerContainer subscription(RedisConnectionFactory connection, ApplicationEventPublisher events,
+                                               ThreadPoolTaskExecutor broadcastWorker) {
         var container = new RedisMessageListenerContainer();
         container.setConnectionFactory(connection);
-        container.addMessageListener((message, pattern) -> {
-            try {
-                events.publishEvent(mapper.readValue(message.getBody(), Delivery.class));
-            } catch (IOException ex) {
-                throw new IllegalStateException("Invalid delivery on Redis channel", ex);
-            }
-        }, new ChannelTopic(topic));
+        // Dispatch a subscription in order, independently of the Redis subscription task.
+        container.setSubscriptionExecutor(new SimpleAsyncTaskExecutor("pushweave-subscribe-"));
+        container.setTaskExecutor(broadcastWorker);
+        container.addMessageListener(new RedisMessageListener(mapper, events), new ChannelTopic(topic));
         return container;
     }
 
@@ -56,22 +69,41 @@ final class RedisInbox implements Inbox {
         return settings.namespace() + ":{" + user + "}:";
     }
 
+    private String bodyKey(String id) {
+        return settings.namespace() + ":message:" + id;
+    }
+
     @Override
     public void send(Delivery delivery) {
         var message = delivery.message();
         String type = message.path("type").asText();
-        String payload = message.toString();
         long ttl = settings.retention().toMillis();
-        for (String user : delivery.users()) {
-            String key = mailbox(user);
-            redis.execute(append, List.of(key + "index", key + "body", key + "unread", key + "pending"),
-                    delivery.id(), Long.toString(delivery.time()), payload,
-                    Long.toString(System.currentTimeMillis() - ttl),
-                    Integer.toString(settings.inboxSize()), Long.toString(ttl),
-                    settings.unread().accepts(type) ? "1" : "0", settings.offline().accepts(type) ? "1" : "0");
+        redis.opsForValue().set(bodyKey(delivery.id()), message.toString(), settings.retention());
+        // Keep the pipeline bounded. Each script modifies only one user's hash slot.
+        byte[] id = delivery.id().getBytes(UTF_8);
+        byte[] time = Long.toString(delivery.time()).getBytes(UTF_8);
+        byte[] cutoff = Long.toString(System.currentTimeMillis() - ttl).getBytes(UTF_8);
+        byte[] limit = Integer.toString(settings.inboxSize()).getBytes(UTF_8);
+        byte[] lifetime = Long.toString(ttl).getBytes(UTF_8);
+        byte[] unread = (settings.unread().accepts(type) ? "1" : "0").getBytes(UTF_8);
+        byte[] pending = (settings.offline().accepts(type) ? "1" : "0").getBytes(UTF_8);
+        var users = delivery.users();
+        for (int i = 0; i < users.size(); i += 256) {
+            var batch = users.subList(i, Math.min(i + 256, users.size()));
+            redis.executePipelined((RedisCallback<Object>) connection -> {
+                for (String user : batch) {
+                    String key = mailbox(user);
+                    connection.scriptingCommands().eval(append, ReturnType.INTEGER, 4,
+                            (key + "index").getBytes(UTF_8), (key + "body").getBytes(UTF_8),
+                            (key + "unread").getBytes(UTF_8), (key + "pending").getBytes(UTF_8),
+                            id, time, cutoff, limit, lifetime, unread, pending);
+                }
+                return null;
+            });
         }
+        // Fast ACKs can only arrive after pending state exists.
         try {
-            redis.convertAndSend(topic, mapper.writeValueAsString(delivery));
+            redis.convertAndSend(topic, mapper.writeValueAsString(delivery.broadcast()));
         } catch (JsonProcessingException ex) {
             throw new IllegalStateException("Cannot encode delivery", ex);
         }
@@ -95,8 +127,20 @@ final class RedisInbox implements Inbox {
         if (ids.isEmpty()) {
             return List.of();
         }
-        return redis.<String, String>opsForHash().multiGet(key + "body", ids).stream()
-                .filter(Objects::nonNull).map(this::parse).toList();
+        var values = redis.opsForValue().multiGet(ids.stream().map(this::bodyKey).toList());
+        // Read pre-upgrade per-user hashes until their original TTL or inbox limit evicts them.
+        var legacy = values.contains(null) ? redis.<String, String>opsForHash().multiGet(key + "body", ids) : null;
+        var messages = new ArrayList<ObjectNode>();
+        for (int i = 0; i < values.size(); i++) {
+            String value = values.get(i);
+            if (value == null && legacy != null) {
+                value = legacy.get(i);
+            }
+            if (value != null) {
+                messages.add(parse(value));
+            }
+        }
+        return messages;
     }
 
     private ObjectNode parse(String json) {

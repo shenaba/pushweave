@@ -1,6 +1,7 @@
 package io.github.shenaba.pushweave;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.shenaba.pushweave.netty.event.SendMessageEvent;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -58,7 +59,7 @@ final class LocalInbox implements Inbox {
                 box.prune(cutoff(), settings.inboxSize());
             }
         }
-        events.publishEvent(delivery);
+        events.publishEvent(new SendMessageEvent(this, delivery.broadcast()));
     }
 
     private long cutoff() {

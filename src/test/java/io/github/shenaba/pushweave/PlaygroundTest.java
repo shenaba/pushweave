@@ -4,10 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
-import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.boot.web.reactive.context.ReactiveWebServerApplicationContext;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.http.server.reactive.MockServerHttpResponse;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,7 +25,7 @@ class PlaygroundTest {
 
     @Test
     void playgroundOnlyIssuesSampleTokensAndUsesTheRealInbox() throws Exception {
-        try (var app = (ServletWebServerApplicationContext) new SpringApplicationBuilder(PushWeaveApplication.class)
+        try (var app = (ReactiveWebServerApplicationContext) new SpringApplicationBuilder(PushWeaveApplication.class)
                 .profiles("playground").run("--server.port=0")) {
             URI base = URI.create("http://127.0.0.1:" + app.getWebServer().getPort());
             assertThat(call(base, "/playground/config", null, null, 200).get("demo").asBoolean()).isTrue();
@@ -43,9 +44,9 @@ class PlaygroundTest {
 
             verifyGroups(base, token, notification);
 
-            var external = new MockHttpServletRequest();
-            external.setRemoteAddr("192.0.2.1");
-            assertThat(app.getBean(PlaygroundApi.class).config(external, new MockHttpServletResponse()))
+            var external = MockServerHttpRequest.get("http://localhost/playground/config")
+                    .remoteAddress(new InetSocketAddress("192.0.2.1", 1234)).build();
+            assertThat(app.getBean(PlaygroundApi.class).config(external, new MockServerHttpResponse()))
                     .containsEntry("demo", false);
         }
     }

@@ -4,18 +4,16 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.*;
-import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import javax.crypto.spec.SecretKeySpec;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Instant;
+import javax.crypto.spec.SecretKeySpec;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-@Service
-final class Tokens {
+final class Tokens implements Authentication {
     static final int LIFETIME_SECONDS = 3600;
     private static final String ISSUER = "pushweave";
     private final Directory directory;
@@ -46,13 +44,15 @@ final class Tokens {
         decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(ISSUER));
     }
 
-    void requireAdmin(String header) {
+    @Override
+    public void requireAdmin(String header) {
         if (!MessageDigest.isEqual(adminKey, bearer(header).getBytes(UTF_8))) {
             throw unauthorized();
         }
     }
 
-    String issue(String user) {
+    @Override
+    public Grant issue(String user) {
         if (!directory.contains(user)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown user");
         }
@@ -60,17 +60,18 @@ final class Tokens {
         var claims = JwtClaimsSet.builder().issuer(ISSUER).subject(user)
                 .issuedAt(now).expiresAt(now.plusSeconds(LIFETIME_SECONDS)).build();
         var header = JwsHeader.with(MacAlgorithm.HS256).build();
-        return encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+        return new Grant(encoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue(), LIFETIME_SECONDS);
     }
 
-    Jwt authenticate(String header) {
+    @Override
+    public Identity authenticate(String header) {
         try {
             Jwt jwt = decoder.decode(bearer(header));
             if (jwt.getExpiresAt() == null || !jwt.getExpiresAt().isAfter(Instant.now())
                     || !directory.contains(jwt.getSubject())) {
                 throw unauthorized();
             }
-            return jwt;
+            return new Identity(jwt.getSubject(), jwt.getExpiresAt());
         } catch (JwtException | IllegalArgumentException invalid) {
             throw unauthorized();
         }

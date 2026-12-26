@@ -1,10 +1,10 @@
 package io.github.shenaba.pushweave;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.server.reactive.ServerHttpRequest;
+import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -20,10 +20,10 @@ final class PlaygroundApi {
     private static final Set<String> USERS = Set.of("alice", "bob", "chen");
     private final boolean demo;
     private final Directory directory;
-    private final Tokens tokens;
+    private final Authentication tokens;
     private final MessageApi messages;
 
-    PlaygroundApi(Environment env, Settings settings, Tokens tokens, MessageApi messages, Directory directory) {
+    PlaygroundApi(Environment env, Settings settings, Authentication tokens, MessageApi messages, Directory directory) {
         this.directory = directory;
         this.tokens = tokens;
         this.messages = messages;
@@ -35,30 +35,31 @@ final class PlaygroundApi {
         }
     }
 
-    private boolean available(HttpServletRequest request) {
-        return demo && "127.0.0.1".equals(request.getRemoteAddr())
-                && Set.of("127.0.0.1", "localhost").contains(request.getServerName());
+    private boolean available(ServerHttpRequest request) {
+        return demo && request.getRemoteAddress() != null
+                && "127.0.0.1".equals(request.getRemoteAddress().getAddress().getHostAddress())
+                && Set.of("127.0.0.1", "localhost").contains(request.getURI().getHost());
     }
 
     @GetMapping("/config")
-    Map<String, Boolean> config(HttpServletRequest request, HttpServletResponse response) {
-        response.setHeader("Cache-Control", "no-store");
+    Map<String, Boolean> config(ServerHttpRequest request, ServerHttpResponse response) {
+        response.getHeaders().set("Cache-Control", "no-store");
         return Map.of("demo", available(request));
     }
 
     @PostMapping(value = "/token", consumes = "application/json")
     MessageApi.Result<?> issue(@RequestBody MessageApi.TokenRequest user,
-                               HttpServletRequest request, HttpServletResponse response) {
+                               ServerHttpRequest request, ServerHttpResponse response) {
         requireDemo(request, user.userId());
-        response.setHeader("Cache-Control", "no-store");
-        return MessageApi.Result.ok(Map.of("token", tokens.issue(user.userId()), "expiresIn", Tokens.LIFETIME_SECONDS));
+        response.getHeaders().set("Cache-Control", "no-store");
+        return MessageApi.Result.ok(tokens.issue(user.userId()));
     }
 
     record SamplePush(String userId, ObjectNode message) {}
 
     @PostMapping(value = "/send", consumes = "application/json")
     MessageApi.Result<?> push(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
-                              @RequestBody SamplePush push, HttpServletRequest request) {
+                              @RequestBody SamplePush push, ServerHttpRequest request) {
         requireDemo(request, push.userId());
         tokens.authenticate(auth);
         return messages.send("users", new PushRequest(Set.of(push.userId()), null, null, null, null, null, push.message()));
@@ -66,16 +67,16 @@ final class PlaygroundApi {
 
     @GetMapping("/send/options")
     MessageApi.Result<?> options(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
-                                  HttpServletRequest request, HttpServletResponse response) {
+                                  ServerHttpRequest request, ServerHttpResponse response) {
         requireSession(request, auth);
-        response.setHeader("Cache-Control", "no-store");
+        response.getHeaders().set("Cache-Control", "no-store");
         return MessageApi.Result.ok(directory.options());
     }
 
     @PostMapping(value = "/send/preview/{scope}", consumes = "application/json")
     MessageApi.Result<?> preview(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
                                  @PathVariable String scope, @RequestBody PushRequest push,
-                                 HttpServletRequest request) {
+                                 ServerHttpRequest request) {
         requireSession(request, auth);
         return messages.preview(scope, push);
     }
@@ -83,19 +84,19 @@ final class PlaygroundApi {
     @PostMapping(value = "/send/{scope}", consumes = "application/json")
     MessageApi.Result<?> publish(@RequestHeader(name = AUTHORIZATION, required = false) String auth,
                                  @PathVariable String scope, @RequestBody PushRequest push,
-                                 HttpServletRequest request) {
+                                 ServerHttpRequest request) {
         requireSession(request, auth);
         return messages.send(scope, push);
     }
 
-    private void requireSession(HttpServletRequest request, String auth) {
+    private void requireSession(ServerHttpRequest request, String auth) {
         if (!available(request)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }
         tokens.authenticate(auth);
     }
 
-    private void requireDemo(HttpServletRequest request, String user) {
+    private void requireDemo(ServerHttpRequest request, String user) {
         if (!available(request)) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         }

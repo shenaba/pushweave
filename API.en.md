@@ -16,6 +16,7 @@ Send `Authorization: Bearer <credential>` on each HTTP request. Trusted backends
 | POST | `/message/send/users` | Admin key | Send to an explicit, nonempty `users` list |
 | POST | `/message/send/matched` | Admin key | Target at least one user or group filter |
 | POST | `/message/send/matched/allow-all` | Admin key | Broadcast within a required `companyId`, optionally narrowing the audience with more filters |
+| GET | `/message/online/{user}` | Admin key | Count active WebSocket connections across nodes when using Redis, or locally in memory mode |
 | GET | `/message/activity/{user}/{task}` | Admin key | Check whether the user sent a heartbeat for this task in the last 60 seconds |
 | GET | `/message/msg/getUnreadMessages` | User JWT | List the current user’s unread messages |
 | GET | `/message/msg/getAllMessages` | User JWT | List history, optionally bounded by `dateFrom` and `dateTo` |
@@ -96,3 +97,7 @@ The server replies only to the connection that sent the ACK.
 4. History and unread endpoints return JSON object arrays, newest first. Both `dateFrom` and `dateTo` are inclusive Unix timestamps in milliseconds. Expired and evicted messages are unavailable for queries and replay.
 
 Clients should deduplicate by `id` during reconnects. Writes across recipient inboxes do not form a single transaction. If Redis Pub/Sub briefly disconnects, clients can query history or reconnect for pending messages still within retention limits.
+
+### Devices and group delivery
+
+Each connection has an independent 90-second presence record. Send `PING` from each tab. A connection filters recent duplicate message IDs. Unconfirmed messages can still arrive again on another device or after a reconnect. In Redis mode, the publisher writes per-user indexes before broadcasting the original filters. Each node applies the same rules to local channels. Keep directory snapshots consistent across nodes. See [Architecture](README.en.md#architecture).

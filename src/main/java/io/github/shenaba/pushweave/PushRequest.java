@@ -4,9 +4,9 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.Set;
 
-record PushRequest(Set<String> users, String companyId, Set<String> deptIds, Set<String> postIds,
+public record PushRequest(Set<String> users, String companyId, Set<String> deptIds, Set<String> postIds,
                    Set<String> roleIds, Set<String> permissions, ObjectNode message) {
-    PushRequest {
+    public PushRequest {
         users = filter(users);
         deptIds = filter(deptIds);
         postIds = filter(postIds);
@@ -32,7 +32,7 @@ record PushRequest(Set<String> users, String companyId, Set<String> deptIds, Set
                 && roleIds.isEmpty() && permissions.isEmpty());
     }
 
-    boolean matches(String id, Directory.Profile profile) {
+    public boolean matches(String id, UserDirectory.Profile profile) {
         return (users.isEmpty() || users.contains(id))
                 && (companyId == null || companyId.equals(profile.companyId()))
                 && (deptIds.isEmpty() || (profile.deptId() != null && deptIds.contains(profile.deptId())))

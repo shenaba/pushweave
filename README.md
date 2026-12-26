@@ -19,7 +19,7 @@ mvn clean package
 java -jar target/pushweave-0.1.0.jar --spring.profiles.active=playground
 ```
 
-打开 [本机 WebSocket 测试台](http://127.0.0.1:8080/)，右上角可切换中文和英文。
+打开 [本机 WebSocket 测试台](http://127.0.0.1:8080/)，右上角可切换中文和英文。**多用户演示请在多个标签页打开同一个地址和端口**，各演示进程的内存收件箱相互独立。
 
 1. 选择 `alice` 并点击 **连接**。保留默认收件人和“请求 ACK 回执”，点击 **发送消息**。
 2. 在 **实时消息** 中查看 HTTP 受理结果和收到的 WebSocket 消息。点击 **发送 ACK**，然后在 **ACK 回执** 中检查服务端确认结果。开启“自动 ACK”可自动确认后续收到的消息。
@@ -83,28 +83,41 @@ Acknowledged and marked as read
 
 ## 架构图
 
-HTTP 和 WebSocket 共用一个端口。服务启动时读取用户目录，依据用户 ID、公司、部门、岗位、角色和权限筛选收件人。服务根据部署模式选择图中的一种收件箱。
+Spring Boot 通过 Reactor Netty 共用一个 HTTP 和 WebSocket 端口。握手成功后，原生 Netty 管道负责帧聚合、空闲检测和命令处理。每个连接绑定一个 `UserSession`，同一用户可以同时使用多个设备。鉴权和 Redis 操作交给工作线程，避免阻塞网络事件循环。
 
 ```mermaid
 flowchart TB
     App["业务后端"] -->|管理密钥| API["HTTP API · MessageApi"]
-    Dir["用户目录 · users.json"] -->|筛选收件人| API
+    Dir["UserDirectory · 用户目录快照"] -->|筛选收件人| API
+    Dir -->|绑定用户属性| Auth["WebSocketAuthHandler"]
+    Client["用户设备"] -->|/ws 握手| Auth
+    Auth --> Manager["SessionManager · ChannelGroup 与用户、公司索引"]
     API -->|单机| Local[("内存收件箱")]
-    API -->|多节点| Redis[("Redis 共享收件箱")]
-    Local -->|本地事件| WS["各节点的 WebSocket 连接"]
-    Redis -->|Redis Pub/Sub| WS
-    WS <-->|/ws · 通知与 ACK| Client["用户设备"]
+    API -->|多节点| Redis[("Redis · 共享正文和个人索引")]
+    Local --> Event["Spring · SendMessageEvent"]
+    Redis -->|Pub/Sub| Listener["RedisMessageListener"]
+    Listener --> Event
+    Event --> Match["WebSocketSendEventHandler · 匹配本机连接"]
+    Manager --> Match
+    Match -->|Netty 文本帧| Client
+    Client -->|PING 与 ACK| Handler["WebSocketHandler"]
+    Handler --> Manager
+    Handler -->|确认送达| Inbox["本机或 Redis 收件箱"]
     Client -.->|JWT · 查询与标记已读| API
     classDef service fill:#e5efff,stroke:#3765a2,color:#132f59
     classDef storage fill:#dff6ee,stroke:#238266,color:#134838
-    class API,WS service
+    class API,Auth,Manager,Match,Handler service
     class Local,Redis storage
 ```
 
 | 模式 | 消息如何到达设备 | 重启后的行为 |
 | --- | --- | --- |
-| 单机，默认 | `LocalInbox` 写入内存后发布本地事件，当前进程推送给在线设备 | 消息清空。未配置固定 JWT 密钥时，旧令牌也会失效 |
-| Redis | `RedisInbox` 先写入各用户的收件箱，再通过 Pub/Sub 通知各节点。每个节点向本机连接推送 | 应用重启后可继续读取 Redis 中保留的消息。Redis 重启后的数据取决于持久化配置 |
+| 单机，默认 | `LocalInbox` 在进程内共享正文，通过 Spring 事件通知本机连接 | 消息清空。未配置固定 JWT 密钥时，旧令牌也会失效 |
+| Redis | `RedisInbox` 保存一份正文，使用 Lua 分别写入每个用户的索引，再广播原始条件和消息。每个节点只匹配本机连接 | 应用重启后可以读取 Redis 保留的消息。Redis 重启后的数据取决于持久化配置 |
+
+**群发与会话**　预览、收件箱和在线推送复用同一套匹配规则。指定用户时按用户查找连接，指定公司时只扫描该公司的连接，其余请求检查本机连接池。条件广播无需在各节点间传输展开后的用户列表。Redis 模式为每个连接单独维护 90 秒在线记录，断开一个设备不会删除其他设备的记录。保存待送达消息不依赖在线计数。
+
+**扩展接入**　可通过 Spring Bean 实现 [UserDirectory](src/main/java/io/github/shenaba/pushweave/UserDirectory.java) 接入用户中心，启动时提供用户 ID 到组织属性的快照。默认读取 `users.json`。实现 [Authentication](src/main/java/io/github/shenaba/pushweave/Authentication.java) 可替换默认 JWT 认证，负责管理密钥校验、签发和验证用户凭据。所有节点需使用相同的用户 ID、目录快照和认证配置。
 
 ## 消息推送流程图
 
@@ -112,8 +125,10 @@ flowchart TB
 
 ```mermaid
 flowchart TD
-    Start["验证请求并筛选收件人"] --> Save["写入每位收件人的收件箱"]
-    Save --> Send["向在线设备推送"]
+    Start["验证请求并筛选收件人"] --> Body["保存一份消息正文"]
+    Body --> Save["逐用户写入历史、未读和待送达索引"]
+    Save --> Notify["广播条件和消息，匹配本机 Channel"]
+    Notify --> Send["按连接和消息 ID 去重，向在线设备推送"]
     Send -->|写入成功，无需 ACK| Done["清除待送达标记"]
     Send -->|写入成功，需要 ACK| Ack{"收到 ACK？"}
     Send -->|离线或全部写入失败| Wait["保留待送达状态"]
@@ -292,6 +307,8 @@ java -jar target/pushweave-0.1.0.jar
 ```
 
 按需配置 Redis 的持久化、访问控制、认证和 TLS。Pub/Sub 断连时可能错过实时推送，可查询历史记录，或通过重连补收仍在保留期内的待送达消息。
+
+**从旧版 PushWeave 升级**　新版会读取原有的逐用户正文，直到记录过期或被淘汰。新正文按消息 ID 共享，保留到正文 TTL 到期。频道改为 `<namespace>:broadcast:v2`。请暂停发布，整体升级同一命名空间内的所有节点，再恢复发布。新旧节点不能混用。若目录版本不一致，节点会记录警告并跳过该次实时广播。修正目录后重新连接即可补收仍待送达的消息。
 
 ### Docker
 

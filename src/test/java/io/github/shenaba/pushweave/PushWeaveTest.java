@@ -2,19 +2,27 @@ package io.github.shenaba.pushweave;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.shenaba.pushweave.netty.event.SendMessageEvent;
+import io.github.shenaba.pushweave.netty.manager.SessionManager;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.boot.builder.SpringApplicationBuilder;
-import org.springframework.boot.web.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.boot.web.reactive.context.ReactiveWebServerApplicationContext;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.net.URI;
 import java.net.http.*;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.*;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.awaitility.Awaitility.await;
 
 class PushWeaveTest {
     private static final String ADMIN = UUID.randomUUID().toString();
@@ -24,13 +32,13 @@ class PushWeaveTest {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    private static ServletWebServerApplicationContext publisher;
-    private static ServletWebServerApplicationContext reader;
+    private static ReactiveWebServerApplicationContext publisher;
+    private static ReactiveWebServerApplicationContext reader;
     private static int publishPort;
     private static int readPort;
 
-    private static ServletWebServerApplicationContext start() {
-        return (ServletWebServerApplicationContext) new SpringApplicationBuilder(PushWeaveApplication.class)
+    private static ReactiveWebServerApplicationContext start() {
+        return (ReactiveWebServerApplicationContext) new SpringApplicationBuilder(PushWeaveApplication.class)
                 .run("--server.port=0", "--server.address=127.0.0.1", "--pushweave.admin-key=" + ADMIN,
                         "--pushweave.jwt-secret=" + SECRET, "--pushweave.namespace=" + NAMESPACE,
                         "--pushweave.directory=classpath:users.json", "--pushweave.inbox-size=5",
@@ -220,17 +228,195 @@ class PushWeaveTest {
         assertThat(call(readPort, "msg/getAllMessages", bob, null, 200).size()).isEqualTo(5);
     }
 
+    @BeforeEach
+    void clearPreviousPendingIds() {
+        Inbox inbox = reader.getBean(Inbox.class);
+        for (String user : reader.getBean(Directory.class).users()) {
+            inbox.list(user, Inbox.View.PENDING, 0, Long.MAX_VALUE)
+                    .forEach(message -> inbox.acknowledge(user, message.path("id").asText()));
+        }
+    }
+
+    @Test
+    void threeDepartmentBroadcastsReachBothUsersAndPartialAckOnlyRemovesOneId() throws Exception {
+        String bobToken = token("bob");
+        String filter = "\"companyId\":\"north\",\"deptIds\":[\"studio\"]";
+        var ids = new ArrayList<String>();
+        try (var alice = new Socket(token("alice"), true, publishPort);
+             var bob = new Socket(bobToken, false);
+             var chen = new Socket(token("chen"), true)) {
+            alice.ping();
+            bob.ping();
+            chen.ping();
+            for (int i = 0; i < 3; i++) {
+                var result = push(filter, "NOTICE", true);
+                assertThat(result.path("recipients").asInt()).isEqualTo(2);
+                String id = result.path("id").asText();
+                ids.add(id);
+                assertThat(alice.nextId()).isEqualTo(id);
+                assertThat(alice.ack(id).path("acknowledged").asBoolean()).isTrue();
+                assertThat(bob.nextId()).isEqualTo(id);
+                if (REDIS_PORT != null) {
+                    var redis = publisher.getBean(StringRedisTemplate.class);
+                    assertThat(redis.opsForValue().get(NAMESPACE + ":message:" + id)).contains(id);
+                    for (String user : List.of("alice", "bob")) {
+                        String prefix = NAMESPACE + ":{" + user + "}:";
+                        assertThat(redis.opsForHash().hasKey(prefix + "body", id)).isFalse();
+                        assertThat(redis.opsForZSet().score(prefix + "index", id)).isNotNull();
+                    }
+                }
+            }
+            assertThat(ids).doesNotHaveDuplicates();
+            assertThat(bob.ack(ids.get(1)).path("acknowledged").asBoolean()).isTrue();
+            assertThat(unread(bobToken).findValuesAsText("id")).containsAll(ids);
+            chen.ping();
+            assertThat(unread(token("chen")).findValuesAsText("id")).doesNotContainAnyElementsOf(ids);
+        }
+        try (var reopened = new Socket(bobToken, true, publishPort)) {
+            assertThat(reopened.nextId()).isEqualTo(ids.get(0));
+            assertThat(reopened.nextId()).isEqualTo(ids.get(2));
+            reopened.ping();
+        }
+    }
+
+    @Test
+    void liveDeliveryHonorsAllFiltersAndIgnoresDuplicateAndMismatchedEvents() throws Exception {
+        String filter = "\"users\":[\"alice\",\"bob\"],\"companyId\":\"north\",\"postIds\":[\"editor\"]";
+        try (var alice = new Socket(token("alice"), true); var bob = new Socket(token("bob"), false)) {
+            alice.ping();
+            bob.ping();
+            var result = push(filter, "POST", true);
+            String id = result.path("id").asText();
+            assertThat(alice.nextId()).isEqualTo(id);
+            var request = JSON.readValue("{" + filter + ",\"message\":{\"id\":\"" + id + "\"}}", PushRequest.class);
+            var broadcast = new Broadcast(reader.getBean(Directory.class).revision(), request);
+            reader.publishEvent(new SendMessageEvent(this, broadcast));
+            request = JSON.readValue("{" + filter + ",\"message\":{\"id\":\"different\"}}", PushRequest.class);
+            reader.publishEvent(new SendMessageEvent(this, new Broadcast("other-directory", request)));
+            alice.ping();
+            bob.ping();
+            assertThat(unread(token("bob")).findValuesAsText("id")).doesNotContain(id);
+        }
+    }
+
+    @Test
+    void heartbeatsRenewOnlyTheCorrectUserAndDevicesDisconnectIndependently() throws Exception {
+        String token = token("bob");
+        SessionManager sessions = publisher.getBean(SessionManager.class);
+        await().atMost(Duration.ofSeconds(5)).until(() ->
+                sessions.onlineCount("bob") == 0 && sessions.onlineCount("alice") == 0);
+        try (var first = new Socket(token, true, publishPort)) {
+            first.ping();
+            try (var second = new Socket(token, false)) {
+                second.ping();
+                assertThat(sessions.onlineCount("bob")).isEqualTo(2);
+                assertThat(call(readPort, "online/bob", ADMIN, null, 200).asLong()).isEqualTo(2);
+                call(readPort, "online/bob", token, null, 401);
+                assertThat(sessions.onlineCount("alice")).isZero();
+                if (REDIS_PORT != null) {
+                    var redis = publisher.getBean(StringRedisTemplate.class);
+                    String key = NAMESPACE + ":{bob}:online";
+                    redis.opsForZSet().add(key, "stale-connection", 0);
+                    redis.expire(key, Duration.ofSeconds(10));
+                    first.ping();
+                    assertThat(redis.getExpire(key)).isGreaterThan(60L);
+                    assertThat(redis.opsForZSet().size(key)).isEqualTo(2);
+                }
+            }
+            await().atMost(Duration.ofSeconds(5)).until(() -> sessions.onlineCount("bob") == 1);
+            first.ping();
+        }
+        await().atMost(Duration.ofSeconds(5)).until(() -> sessions.onlineCount("bob") == 0);
+    }
+
+    @Test
+    void successfulWriteClearsOnlyTheMessageThatDoesNotNeedAnAck() throws Exception {
+        String user = "bob";
+        String filter = "\"users\":[\"bob\"]";
+        String jwt = token(user);
+        String first = push(filter, "NO_ACK", false).path("id").asText();
+        String second = push(filter, "REQUIRES_ACK", true).path("id").asText();
+        try (var socket = new Socket(jwt, false)) {
+            assertThat(socket.nextId()).isEqualTo(first);
+            assertThat(socket.nextId()).isEqualTo(second);
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(publisher.getBean(Inbox.class).list(user, Inbox.View.PENDING, 0, Long.MAX_VALUE))
+                            .extracting(m -> m.path("id").asText()).containsExactly(second));
+            assertThat(unread(jwt).findValuesAsText("id")).contains(first, second);
+        }
+        try (var socket = new Socket(jwt, true)) {
+            assertThat(socket.nextId()).isEqualTo(second);
+            socket.ping();
+        }
+    }
+
+    @Test
+    void largeOfflineFramesResumeAfterTheWriteBufferDrains() throws Exception {
+        var ids = new ArrayList<String>();
+        for (int i = 0; i < 5; i++) {
+            String body = """
+                    {"users":["alice"],"message":{"type":"LARGE","requireAck":true,"body":"%s"}}
+                    """.formatted("a".repeat(48000));
+            ids.add(call(publishPort, "send/users", ADMIN, body, 200).path("id").asText());
+        }
+        try (var socket = new Socket(token("alice"), true)) {
+            for (String id : ids) {
+                assertThat(socket.nextId()).isEqualTo(id);
+            }
+            socket.ping();
+        }
+    }
+
+    @Test
+    void crossOriginHandshakeIsRejected() throws Exception {
+        URI url = URI.create("ws://127.0.0.1:" + readPort + "/ws");
+        var builder = HTTP.newWebSocketBuilder().header("Origin", "https://unrelated.example")
+                .header("Authorization", "Bearer " + token("alice"));
+        assertThatThrownBy(() -> builder.buildAsync(url, new WebSocket.Listener() {}).join()).cause()
+                .isInstanceOfSatisfying(WebSocketHandshakeException.class,
+                        denied -> assertThat(denied.getResponse().statusCode()).isEqualTo(403));
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named = "PUSHWEAVE_TEST_REDIS_PORT", matches = ".+")
+    void stillReadsExistingPerUserRedisBodies() throws Exception {
+        var redis = publisher.getBean(StringRedisTemplate.class);
+        String key = NAMESPACE + ":{alice}:";
+        String id = UUID.randomUUID().toString();
+        long time = System.currentTimeMillis();
+        var old = JSON.createObjectNode().put("id", id).put("time", time).put("type", "LEGACY").put("requireAck", true);
+        redis.opsForHash().put(key + "body", id, old.toString());
+        redis.opsForZSet().add(key + "index", id, time);
+        redis.opsForSet().add(key + "unread", id);
+        redis.opsForSet().add(key + "pending", id);
+        for (String suffix : List.of("index", "body", "unread", "pending")) {
+            redis.expire(key + suffix, Duration.ofMinutes(5));
+        }
+        String jwt = token("alice");
+        String next = push("\"users\":[\"alice\"]", "NEW", true).get("id").asText();
+        assertThat(unread(jwt).findValuesAsText("id")).contains(id, next);
+        try (var client = new Socket(jwt, true)) {
+            assertThat(client.nextId()).isEqualTo(id);
+            assertThat(client.nextId()).isEqualTo(next);
+            assertThat(client.ack(id).get("acknowledged").asBoolean()).isTrue();
+        }
+    }
+
     private static final class Socket implements WebSocket.Listener, AutoCloseable {
         private final BlockingQueue<String> frames = new LinkedBlockingQueue<>();
         private final StringBuilder buffer = new StringBuilder();
         private final WebSocket socket;
 
         Socket(String token, boolean query) {
+            this(token, query, readPort);
+        }
+
+        Socket(String token, boolean query, int port) {
             var builder = HTTP.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(5));
             if (!query) {
                 builder.header("Authorization", "Bearer " + token);
             }
-            URI uri = URI.create("ws://127.0.0.1:" + readPort + "/ws" + (query ? "?token=" + token : ""));
+            URI uri = URI.create("ws://127.0.0.1:" + port + "/ws" + (query ? "?token=" + token : ""));
             socket = builder.buildAsync(uri, this).join();
         }
 

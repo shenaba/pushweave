@@ -16,6 +16,7 @@
 | POST | `/message/send/users` | 管理密钥 | 按用户发送，要求 `users` 非空 |
 | POST | `/message/send/matched` | 管理密钥 | 按条件筛选用户，至少提供一项用户或分组条件 |
 | POST | `/message/send/matched/allow-all` | 管理密钥 | 在指定的 `companyId` 范围内广播，可叠加筛选条件 |
+| GET | `/message/online/{user}` | 管理密钥 | 查询活跃的 WebSocket 连接数，Redis 模式下合计所有节点 |
 | GET | `/message/activity/{user}/{task}` | 管理密钥 | 查询用户最近 60 秒内是否发送过指定任务的心跳 |
 | GET | `/message/msg/getUnreadMessages` | 用户 JWT | 查询当前用户的未读消息 |
 | GET | `/message/msg/getAllMessages` | 用户 JWT | 查询历史，可用 `dateFrom` 和 `dateTo` 过滤时间 |
@@ -96,3 +97,7 @@
 4. 历史和未读接口返回 JSON 对象数组，按时间倒序排列。`dateFrom`、`dateTo` 使用 Unix 毫秒时间戳，包含两端。过期或超过容量的消息会从可查询和可补发范围中移除。
 
 连接切换期间可能重复投递，客户端应按 `id` 去重。跨用户写入不会作为单个事务提交。Redis Pub/Sub 短暂断连时可能错过实时推送，可通过历史查询或重连补收仍在保留期的待送达消息。
+
+### 多端连接和群发
+
+每个连接有独立的 90 秒在线记录。建议在每个标签页单独发送 `PING`。同一连接对最近的消息 ID 去重，换设备或重连仍可能再次收到未确认的消息。Redis 模式下，发送端按用户写入索引后发布原始条件，接收节点再用同一套规则匹配本机连接。请保持节点间的目录一致。详见 [架构图](README.md#架构图)。

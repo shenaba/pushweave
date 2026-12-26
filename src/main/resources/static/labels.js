@@ -106,7 +106,7 @@ export const labels = {
   offline: ['连接已断开，请重新连接。', 'Disconnected. Connect again to continue.'],
   cannotConnect: ['连接失败，请检查凭据、用户 ID 和服务状态。', 'Could not connect. Check credentials, user ID and server status.'],
   slow: ['等待 PONG 超时。', 'Timed out waiting for PONG.'],
-  step1: ['本地演示可直接选择用户后连接。常规模式使用用户 JWT，或在本机测试服务中输入管理密钥和用户 ID。', 'In local demo mode, choose a user and connect. Otherwise use a user JWT, or a local test admin key and user ID.'],
+  step1: ['本地演示可直接选择用户后连接。多用户测试请在同一地址和端口打开多个标签页。常规模式使用用户 JWT，或在本机测试服务中输入管理密钥和用户 ID。', 'In local demo mode, choose a user and connect. Open every test tab on the same host and port. Otherwise use a user JWT, or a local test admin key and user ID.'],
   step2: ['向当前用户发一条通知，或在另一个标签页连接其他用户。发送走 HTTP，实时接收走 WebSocket。', 'Send to yourself or connect another user in a separate tab. Messages are sent over HTTP and received over WebSocket.'],
   step3: ['开启“请求 ACK 回执”。接收方可以手动确认，或为新消息开启自动 ACK。在接收方的 ACK 页查看服务端回执。', 'Enable Require ACK. On the receiving tab, confirm manually or enable Auto ACK for new messages. Check the ACKs tab for server receipts.'],
   step4: ['ACK 不会清除未读。到未读页标记已读。未确认的消息在重连后会按保留规则补发。', 'An ACK leaves the message unread. Mark it read in Unread. Pending messages replay on reconnect while retained.'],
