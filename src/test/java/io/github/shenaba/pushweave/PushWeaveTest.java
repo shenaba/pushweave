@@ -368,6 +368,31 @@ class PushWeaveTest {
     }
 
     @Test
+    void concurrentUpgradesDoNotLoseTheFirstTextFrame() throws Exception {
+        String jwt = token("alice");
+        var clients = Executors.newFixedThreadPool(24);
+        var start = new CountDownLatch(1);
+        try {
+            List<Future<Void>> results = new ArrayList<>();
+            for (int i = 0; i < 72; i++) {
+                results.add(clients.submit(() -> {
+                    start.await();
+                    try (var socket = new Socket(jwt, false)) {
+                        socket.ping();
+                    }
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (var result : results) {
+                result.get(20, TimeUnit.SECONDS);
+            }
+        } finally {
+            clients.shutdownNow();
+        }
+    }
+
+    @Test
     void crossOriginHandshakeIsRejected() throws Exception {
         URI url = URI.create("ws://127.0.0.1:" + readPort + "/ws");
         var builder = HTTP.newWebSocketBuilder().header("Origin", "https://unrelated.example")

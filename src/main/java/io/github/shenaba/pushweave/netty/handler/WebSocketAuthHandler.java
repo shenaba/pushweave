@@ -13,6 +13,7 @@ import org.springframework.web.cors.reactive.CorsUtils;
 import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
+import reactor.netty.Connection;
 import reactor.netty.http.server.HttpServerResponse;
 
 import java.time.Instant;
@@ -44,6 +45,8 @@ public final class WebSocketAuthHandler {
         HttpServerResponse server = ServerHttpResponseDecorator.getNativeResponse(response);
         return Mono.fromCallable(() -> authentication.authenticate(auth))
                 .subscribeOn(Schedulers.boundedElastic())
+                // Serialize the upgrade and handler installation with the first inbound frame.
+                .publishOn(Schedulers.fromExecutor(((Connection) server).channel().eventLoop()))
                 .flatMap(identity -> {
                     var profile = directory.profile(identity.userId());
                     if (profile == null || !identity.expiresAt().isAfter(Instant.now())) {

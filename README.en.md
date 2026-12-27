@@ -3,10 +3,11 @@
 [简体中文](README.md) · **English**
 
 [![Verify](https://github.com/shenaba/pushweave/actions/workflows/verify.yml/badge.svg)](https://github.com/shenaba/pushweave/actions/workflows/verify.yml)
+[![Netty](https://img.shields.io/badge/Netty-4.1-20476B)](src/main/java/io/github/shenaba/pushweave/netty)
 [![Java 17](https://img.shields.io/badge/Java-17-2671B8)](pom.xml)
 [![License](https://img.shields.io/badge/license-MIT-16856B)](LICENSE)
 
-PushWeave is a standalone Java 17 notification service. Send JSON over HTTP and deliver it to every connected device over WebSocket. Offline users receive pending messages when they reconnect. Start with an in-memory inbox on one node, or share inboxes across nodes with Redis.
+PushWeave is a **Netty-based WebSocket notification service** built with Java 17 and Spring Boot. Send JSON over HTTP and deliver it to every connected device over WebSocket. Offline users receive pending messages when they reconnect. Start with an in-memory inbox on one node, or share inboxes across nodes with Redis.
 
 [WebSocket playground](#websocket-playground) · [Quick start](#quick-start) · [Architecture](#architecture) · [Delivery flow](#delivery-flow) · [Examples](#examples) · [Configuration and deployment](#configuration-and-deployment) · [API reference](API.en.md)
 

@@ -16,3 +16,5 @@
 *.p12
 *.jks
 dump.rdb
+/benchmarks/summary.csv
+/benchmarks/waves.csv

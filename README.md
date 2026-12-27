@@ -3,10 +3,11 @@
 **简体中文** · [English](README.en.md)
 
 [![Verify](https://github.com/shenaba/pushweave/actions/workflows/verify.yml/badge.svg)](https://github.com/shenaba/pushweave/actions/workflows/verify.yml)
+[![Netty](https://img.shields.io/badge/Netty-4.1-20476B)](src/main/java/io/github/shenaba/pushweave/netty)
 [![Java 17](https://img.shields.io/badge/Java-17-2671B8)](pom.xml)
 [![License](https://img.shields.io/badge/license-MIT-16856B)](LICENSE)
 
-PushWeave 是一个独立的 Java 17 消息推送服务。后端通过 HTTP 发送 JSON，用户的在线设备通过 WebSocket 接收通知。用户离线时，服务会保留待送达的消息，在重连后补发。单机可直接使用内存收件箱，多实例部署可用 Redis 共享消息。
+PushWeave 是一个**基于 Netty 实现的 WebSocket 消息推送服务**，使用 Java 17 和 Spring Boot。后端通过 HTTP 发送 JSON，用户的在线设备通过 WebSocket 接收通知。用户离线时，服务会保留待送达的消息，在重连后补发。单机可直接使用内存收件箱，多实例部署可用 Redis 共享消息。
 
 [可视化测试台](#可视化测试台) · [快速开始](#快速开始) · [架构图](#架构图) · [消息推送流程图](#消息推送流程图) · [使用示例](#使用示例) · [配置与部署](#配置与部署) · [API 参考](API.md)
 
